@@ -1,0 +1,71 @@
+
+
+spring:
+  application:
+    name: transcoder-worker
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/videodb}
+    username: ${SPRING_DATASOURCE_USERNAME:videouser}
+    password: ${SPRING_DATASOURCE_PASSWORD:videopass}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+     
+      minimum-idle: 2
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  flyway:
+    enabled: false
+
+
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+
+    consumer:
+
+
+      group-id: transcoder-group
+     
+      auto-offset-reset: earliest
+    
+
+      enable-auto-commit: false
+  
+
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    
+
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+ 
+
+      properties:
+        spring.json.trusted.packages: "com.video.kafka,com.transcoder"
+       
+
+        spring.json.value.default.type: com.transcoder.model.VideoUploadedEvent
+        
+minio:
+  url: ${MINIO_URL:http://localhost:9000}
+  access-key: ${MINIO_ACCESS_KEY:minioadmin}
+  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  bucket: ${MINIO_BUCKET:videos}
+
+transcoder:
+  temp-dir: ${TRANSCODER_TEMP_DIR:/tmp/transcoder}
+logging:
+  level:
+    root: INFO
+    com.transcoder: DEBUG
+
+
+    org.apache.kafka: WARN
+    org.hibernate.SQL: WARN

@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <!--
+    ================================================================
+    TRANSCODER WORKER pom.xml
+    ================================================================
+    This is a SEPARATE Spring Boot application from video-api.
+    It runs as its own process in its own Docker container.
+
+    KEY DIFFERENCE from video-api:
+      video-api:          Has a web server (Tomcat). Handles HTTP.
+      transcoder-worker:  NO web server. Background worker only.
+                          It just listens to Kafka and runs FFmpeg.
+
+    WHY separate application?
+      If transcoder-worker is inside video-api:
+        - FFmpeg takes 5 minutes → blocks threads in API server
+        - If transcoder crashes → entire API crashes
+        - Cannot scale independently
+        - Cannot deploy separately
+
+      As a separate application:
+        - video-api stays fast and responsive always
+        - Transcoder can crash → API still works → Kafka retries
+        - Scale transcoder separately: docker compose scale transcoder=5
+        - Deploy new transcoder version → zero API downtime
+
+    WHAT THIS WORKER DOES:
+      1. Connects to Kafka (consumer)
+      2. Waits for messages on "video-uploaded" topic
+      3. Receives: {videoId: 123, rawFilePath: "videos/raw/123.mp4"}
+      4. Downloads the raw .mp4 from MinIO to temp disk
+      5. Runs FFmpeg to create 360p + 720p HLS files
+      6. Uploads all .m3u8 and .ts files to MinIO
+      7. Updates PostgreSQL: status = "READY"
+      8. Goes back to step 2 (waiting for next message)
+    ================================================================
+    -->
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.0</version>
+        <relativePath/>
+        <!--
+        Same parent as video-api.
+        Both apps use Spring Boot 3.2.0.
+        Keeping versions in sync prevents compatibility issues.
+        -->
+    </parent>
+
+    <groupId>com.video</groupId>
+    <artifactId>transcoder-worker</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <name>Transcoder Worker</name>
+    <description>Async video transcoding worker - converts uploaded videos to HLS format</description>
+
+    <properties>
+        <java.version>21</java.version>
+    </properties>
+
+    <dependencies>
+
+        <!-- ======================================================
+        1. SPRING BOOT STARTER (NOT starter-web!)
+        Core Spring Boot WITHOUT the web server.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+            <!--
+            spring-boot-starter vs spring-boot-starter-WEB:
+
+            spring-boot-starter-web INCLUDES:
+              ✓ Embedded Tomcat (web server)
+              ✓ Spring MVC (HTTP routing)
+              ✓ Jackson (JSON)
+              ✓ Spring core
+
+            spring-boot-starter INCLUDES:
+              ✗ NO Tomcat
+              ✗ NO Spring MVC
+              ✓ Jackson (JSON - still needed for Kafka serialization)
+              ✓ Spring core (dependency injection, @Component, etc.)
+              ✓ Logging (SLF4J + Logback)
+              ✓ Auto-configuration
+
+            WHY no web server for transcoder?
+              The transcoder has NO HTTP endpoints.
+              No @RestController, no @GetMapping, nothing.
+              It only reacts to Kafka messages.
+              Adding Tomcat would:
+                - Waste memory (another server running for no reason)
+                - Open port 8080 unnecessarily (security risk)
+                - Confuse the architecture (workers aren't APIs)
+
+              A background worker is like an employee who checks
+              their inbox (Kafka) and does the work.
+              They don't need a phone (web server) on their desk.
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        2. SPRING BOOT STARTER DATA JPA
+        To update video status in PostgreSQL after transcoding.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <!--
+            After FFmpeg finishes and HLS files are uploaded:
+            The transcoder must update the database:
+              UPDATE videos SET status = 'READY',
+                                manifest_url = 'videos/processed/123/master.m3u8'
+              WHERE id = 123;
+
+            Same JPA + Hibernate setup as video-api.
+            The transcoder shares the same PostgreSQL database.
+            Both apps connect to postgres:5432/videodb.
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        3. POSTGRESQL DRIVER
+        ====================================================== -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+            <!-- Same as video-api — needed to talk to PostgreSQL. -->
+        </dependency>
+
+        <!-- ======================================================
+        4. FLYWAY
+        Run DB migrations on startup.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <version>10.4.1</version>
+            <!--
+            WHY does transcoder need Flyway?
+            Both apps share the same database.
+            If transcoder starts before video-api (rare but possible),
+            it should still have the correct schema.
+            Flyway is idempotent — running migrations twice is safe.
+            Second run: "already applied, skip".
+
+            Alternative approach: only video-api runs migrations,
+            transcoder starts only after video-api is ready.
+            But Flyway in both is simpler and safer.
+            -->
+        </dependency>
+
+
+        <!-- ======================================================
+        5. SPRING KAFKA
+        To consume messages from Kafka.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <!--
+            Same library as video-api but used DIFFERENTLY:
+
+            video-api (PRODUCER):
+              Uses KafkaTemplate to SEND messages.
+              kafkaTemplate.send("video-uploaded", event)
+
+            transcoder-worker (CONSUMER):
+              Uses @KafkaListener to RECEIVE messages.
+              @KafkaListener(topics = "video-uploaded")
+              public void processVideo(VideoUploadedEvent event) { ... }
+
+            Spring Kafka consumer features used here:
+              - Auto-poll: Spring polls Kafka automatically (no while loop)
+              - Auto-deserialize: JSON → Java object automatically
+              - Auto-commit offset: after method returns successfully,
+                marks message as "processed" in Kafka
+              - Error handling: if method throws exception,
+                message can be retried or sent to dead-letter topic
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        6. MINIO SDK
+        To download raw videos and upload HLS output.
+        ====================================================== -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.5.7</version>
+            <!--
+            Transcoder uses MinIO for TWO operations:
+
+            DOWNLOAD (input):
+              - Receive Kafka message: {rawFilePath: "videos/raw/123.mp4"}
+              - Download from MinIO to local temp folder: /tmp/123.mp4
+              - Now FFmpeg can process the local file
+
+            UPLOAD (output):
+              After FFmpeg generates HLS files in /tmp/output/123/:
+              - Upload master.m3u8 → MinIO: videos/processed/123/master.m3u8
+              - Upload 360p/360p.m3u8 → MinIO: videos/processed/123/360p/360p.m3u8
+              - Upload 360p/segment_000.ts → MinIO: ...
+              - Upload 360p/segment_001.ts → MinIO: ...
+              - ... (could be 100+ files per video)
+              - Upload 720p/... (all files)
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        7. LOMBOK
+        Same usage as video-api — reduce boilerplate.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- ======================================================
+        NOT INCLUDED (compared to video-api):
+
+        ✗ spring-boot-starter-web    → no HTTP server needed
+        ✗ spring-boot-starter-security → no HTTP to protect
+        ✗ spring-boot-starter-data-redis → only API needs resume
+        ✗ jjwt-*                     → no JWT tokens to issue/validate
+        ✗ springdoc-openapi          → no Swagger UI (no web server)
+        ✗ spring-boot-starter-validation → no HTTP request bodies
+
+        Keeping dependencies minimal:
+          - Smaller JAR file
+          - Faster startup
+          - Less memory usage
+          - Fewer security vulnerabilities (less attack surface)
+        ====================================================== -->
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

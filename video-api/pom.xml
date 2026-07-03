@@ -1,0 +1,722 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <!--
+    ================================================================
+    WHAT IS pom.xml?
+    ================================================================
+    POM = Project Object Model.
+    This file is Maven's instruction manual for your project.
+    Maven reads this file to know:
+      - What is this project? (groupId, artifactId, version)
+      - What libraries does it need? (dependencies)
+      - How should it be built? (plugins)
+      - What Java version to use? (properties)
+
+    When you run "mvn package", Maven:
+      1. Reads pom.xml
+      2. Downloads all listed libraries from the internet (Maven Central)
+      3. Compiles your Java code with those libraries
+      4. Packages everything into one .jar file
+    ================================================================
+    -->
+
+    <modelVersion>4.0.0</modelVersion>
+    <!--
+    modelVersion: Always "4.0.0" for any Maven 2+ project.
+    This is not the version of YOUR project — it's the version of the
+    POM specification itself. It has been 4.0.0 since Maven 2 (2004).
+    You'll never change this line. Ever.
+    -->
+
+    <!-- ============================================================
+    SPRING BOOT PARENT
+    ============================================================
+    Instead of a company/person being the parent, our parent is
+    Spring Boot's master POM file from the internet.
+
+    WHY have a parent POM?
+    Maven has a parent-child relationship for POM files.
+    The child (our project) INHERITS everything from the parent.
+
+    What does Spring Boot's parent give us?
+    1. PRE-CONFIGURED DEPENDENCY VERSIONS
+       Without parent:
+         <dependency>
+           <groupId>com.fasterxml.jackson.core</groupId>
+           <artifactId>jackson-databind</artifactId>
+           <version>2.16.1</version>  ← you must specify this
+         </dependency>
+       With parent:
+         <dependency>
+           <groupId>com.fasterxml.jackson.core</groupId>
+           <artifactId>jackson-databind</artifactId>
+           ← version automatically inherited from parent
+         </dependency>
+       Spring Boot's parent has pre-tested compatible versions of
+       500+ libraries. They're guaranteed to work together.
+       This prevents "dependency hell" where library A needs
+       Jackson 2.14 but library B needs Jackson 2.16.
+
+    2. BUILD PLUGIN CONFIGURATION
+       The spring-boot-maven-plugin is pre-configured.
+       It creates a "fat JAR" (all dependencies bundled inside).
+       So you can run: java -jar app.jar (no classpath needed).
+
+    3. RESOURCE FILTERING
+       application.properties values like ${server.port} get
+       replaced at build time automatically.
+    ============================================================ -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.0</version>
+        <relativePath/>
+        <!--
+        relativePath: empty means "don't look for parent in local
+        file system — download it from Maven Central (the internet)".
+        If you had a local parent POM in a folder above this one,
+        you'd put the path here.
+        -->
+    </parent>
+
+    <!-- ============================================================
+    PROJECT IDENTITY
+    These 3 together (groupId + artifactId + version) uniquely
+    identify your project in the entire Maven universe.
+    Called the "GAV coordinates".
+    ============================================================ -->
+    <groupId>com.video</groupId>
+    <!--
+    groupId: Your organization's unique identifier.
+    Convention: reverse domain name (like Java package naming).
+    com.video = if your domain was video.com (reversed).
+    Real examples:
+      org.springframework  (Spring Framework)
+      com.google.guava     (Google's Guava library)
+      io.minio             (MinIO SDK)
+    This prevents naming conflicts with other projects.
+    -->
+
+    <artifactId>video-api</artifactId>
+    <!--
+    artifactId: The name of THIS specific project/module.
+    This becomes the filename of the built JAR:
+      video-api-1.0.0.jar
+    Convention: lowercase with hyphens.
+    -->
+
+    <version>1.0.0</version>
+    <!--
+    version: Your project's version number.
+    Convention: MAJOR.MINOR.PATCH (Semantic Versioning).
+      1.0.0 = first stable release
+      1.0.1 = bug fix
+      1.1.0 = new feature added (backward compatible)
+      2.0.0 = breaking changes
+    During development: use 1.0.0-SNAPSHOT
+      SNAPSHOT = "not released yet, may change"
+      Maven knows to always download the latest SNAPSHOT.
+    -->
+
+    <packaging>jar</packaging>
+    <!--
+    packaging: what type of artifact to build.
+    jar  = Java ARchive (executable .jar file) ← we want this
+    war  = Web ARchive (for deploying to external Tomcat)
+    pom  = Just a POM file (for parent projects)
+
+    We use "jar" because Spring Boot embeds Tomcat INSIDE the jar.
+    Traditional Java apps used "war" and deployed to separate Tomcat.
+    Spring Boot changed this — run anywhere with just "java -jar".
+    -->
+
+    <name>Video API</name>
+    <description>Control plane for distributed video streaming platform</description>
+    <!--
+    name + description: human-readable labels. Used in documentation
+    and reports. No technical effect.
+    -->
+
+    <!-- ============================================================
+    PROPERTIES
+    Variables used in this POM file and by Maven plugins.
+    ============================================================ -->
+    <properties>
+        <java.version>21</java.version>
+        <!--
+        java.version: tells the spring-boot-starter-parent to compile
+        this project using Java 21.
+        Under the hood, this sets:
+          maven.compiler.source=21
+          maven.compiler.target=21
+        Without this: Maven might compile with Java 8 (old default).
+
+        WHY Java 21?
+        - LTS (Long Term Support) until September 2029
+        - Virtual Threads (Project Loom): massively better concurrency
+          Traditional threads: ~1MB stack each, OS-managed, expensive
+          Virtual threads: ~few KB each, JVM-managed, millions possible
+          For our API that handles many concurrent requests → big win
+        - Record classes, pattern matching, text blocks (cleaner code)
+        - Sealed classes for better modeling
+        -->
+    </properties>
+
+    <!-- ============================================================
+    DEPENDENCIES
+    Libraries your project needs to compile and run.
+
+    Each dependency has:
+      groupId + artifactId: identifies the library
+      version: which version (often inherited from parent)
+      scope: when is this library needed?
+
+    SCOPE VALUES:
+      compile  (default): needed at compile time AND runtime
+                           packaged into the final JAR
+      runtime:             NOT needed at compile time, only at runtime
+                           (e.g., JDBC drivers — you code against the
+                           interface, driver runs at runtime)
+      provided:            compile time only, NOT in final JAR
+                           (e.g., Servlet API — the server provides it)
+      test:                only for tests, never in production JAR
+    ============================================================ -->
+    <dependencies>
+
+        <!-- ======================================================
+        1. SPRING BOOT STARTER WEB
+        The core of our REST API.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <!--
+            "starter" = a convenience package that pulls in
+            everything needed for a specific feature.
+            spring-boot-starter-web includes:
+              ┌─────────────────────────────────────────────────┐
+              │ spring-boot-starter (core spring boot)          │
+              │   └── spring-boot (auto-configuration)          │
+              │   └── spring-boot-autoconfigure                 │
+              │   └── spring-core, spring-context               │
+              │                                                 │
+              │ spring-boot-starter-tomcat                      │
+              │   └── tomcat-embed-core (web server)            │
+              │   └── tomcat-embed-websocket                    │
+              │   WHY embedded? No need to install Tomcat       │
+              │   separately. Just run: java -jar app.jar       │
+              │                                                 │
+              │ spring-webmvc                                   │
+              │   └── DispatcherServlet (routes HTTP requests)  │
+              │   └── @RestController, @GetMapping, etc.        │
+              │                                                 │
+              │ jackson-databind                                │
+              │   └── Converts Java objects ↔ JSON             │
+              │   WHY: REST APIs communicate in JSON.           │
+              │   Jackson does this automatically.              │
+              │   User user = new User("John") →               │
+              │     {"name":"John"} (Jackson converts)          │
+              └─────────────────────────────────────────────────┘
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        2. SPRING BOOT STARTER DATA JPA
+        ORM - maps Java classes to database tables.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <!--
+            JPA = Java Persistence API.
+            It is a SPECIFICATION (a set of rules/interfaces),
+            not an implementation.
+            Think of it like: JPA is the blueprint, Hibernate builds it.
+
+            This starter includes:
+              ┌─────────────────────────────────────────────────┐
+              │ hibernate-core (JPA implementation)             │
+              │   You write: @Entity class User {}              │
+              │   Hibernate generates: CREATE TABLE users (..); │
+              │   You write: userRepository.findById(1L)        │
+              │   Hibernate generates: SELECT * FROM users      │
+              │                        WHERE id = 1             │
+              │                                                 │
+              │ spring-data-jpa (Repository abstraction)        │
+              │   You write an interface:                       │
+              │     interface UserRepo extends JpaRepository    │
+              │   Spring auto-generates:                        │
+              │     findById(), save(), findAll(), delete()...  │
+              │   Zero SQL for basic CRUD.                      │
+              │                                                 │
+              │ spring-jdbc (database connectivity)             │
+              │ HikariCP (connection pool)                      │
+              │   WHY connection pool?                          │
+              │   Opening a DB connection is expensive (~100ms) │
+              │   HikariCP keeps 10 connections open, reuses   │
+              │   them for each request. No connection cost.    │
+              └─────────────────────────────────────────────────┘
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        3. SPRING BOOT STARTER SECURITY
+        Protects all our API endpoints.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+            <!--
+            Without Spring Security: anyone can call ANY endpoint.
+            GET /api/videos/1/play → shows video to unauthenticated user
+            DELETE /api/videos/1 → anyone can delete videos
+
+            With Spring Security:
+              Every HTTP request passes through a FILTER CHAIN
+              before reaching your @RestController.
+
+              Filter Chain:
+              Request → [Filter1] → [Filter2] → [JwtFilter] → Controller
+                                                     ↑
+                                          Our custom filter
+                                          validates JWT token
+
+            What this starter provides:
+              ┌─────────────────────────────────────────────────┐
+              │ SecurityFilterChain                             │
+              │   Chain of security filters applied to every   │
+              │   HTTP request.                                 │
+              │                                                 │
+              │ BCryptPasswordEncoder                           │
+              │   Hashes passwords. One-way encryption.        │
+              │   "secret123" → "$2a$12$xyz..."                │
+              │   Cannot be reversed. Even if DB is stolen,    │
+              │   passwords are useless to attacker.           │
+              │                                                 │
+              │ AuthenticationManager                          │
+              │   Coordinates the authentication process.      │
+              │   Checks: is this username/password valid?      │
+              └─────────────────────────────────────────────────┘
+
+            Default behavior when added (before our config):
+              ALL endpoints require login.
+              Spring creates a default login page at /login.
+              (We'll replace this with JWT-based auth.)
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        4. SPRING BOOT STARTER DATA REDIS
+        Fast in-memory data access for resume positions.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+            <!--
+            What this starter provides:
+              ┌─────────────────────────────────────────────────┐
+              │ Lettuce (Redis client)                          │
+              │   WHY Lettuce not Jedis (older Redis client)?   │
+              │   Lettuce is non-blocking (async).              │
+              │   Jedis creates one connection per thread.      │
+              │   Lettuce shares one connection across threads. │
+              │   Better for Spring's async model.              │
+              │                                                 │
+              │ RedisTemplate<String, String>                   │
+              │   The main way to talk to Redis from Java:      │
+              │   redisTemplate.opsForValue().set(key, value)  │
+              │   redisTemplate.opsForValue().get(key)         │
+              │   redisTemplate.expire(key, 30, TimeUnit.DAYS) │
+              │                                                 │
+              │ Spring Cache abstraction                        │
+              │   @Cacheable annotation:                        │
+              │   First call: runs method, stores result        │
+              │   Next calls: returns cached result             │
+              └─────────────────────────────────────────────────┘
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        5. SPRING BOOT STARTER VALIDATION
+        Input validation before processing requests.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+            <!--
+            WHY validate input?
+            "Never trust user input" — basic security principle.
+
+            Without validation:
+              POST /auth/register with body: {"email": "", "password": "x"}
+              Your code tries to save empty email to DB.
+              DB rejects it (NOT NULL constraint). Ugly error.
+
+            With validation:
+              @NotBlank String email  → Spring checks before your code runs
+              @Email    String email  → must be valid email format
+              @Size(min=6) String password → min 6 characters
+
+              Result: clean 400 Bad Request with message "email cannot be blank"
+
+            This starter includes:
+              hibernate-validator (implementation of Jakarta Validation)
+              jakarta.validation-api (the specification/interfaces)
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        6. POSTGRESQL DRIVER
+        Allows Java to speak to PostgreSQL database.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+            <!--
+            scope: runtime
+            WHY runtime and not compile?
+
+            Your Java code never imports PostgreSQL classes directly.
+            You code against JDBC interfaces (standard Java):
+              DataSource, Connection, ResultSet, PreparedStatement
+
+            JPA/Hibernate uses these interfaces.
+            At RUNTIME, the PostgreSQL driver implements these interfaces.
+
+            Think of it like:
+              You code against a "Shape" interface (compile time).
+              At runtime, you get a "Circle" (PostgreSQL driver).
+              Your code doesn't care about the specific driver.
+
+            Benefit: Swap PostgreSQL for MySQL?
+              Remove postgresql driver, add mysql driver.
+              Zero code changes needed.
+              (This is the power of interfaces/abstraction.)
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        7. FLYWAY — Database Migration Tool
+        ====================================================== -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <!--
+            Problem without Flyway:
+              Developer A: runs CREATE TABLE users SQL manually
+              Developer B: forgot to run it → app crashes
+              Production: manually track which SQLs were run → error-prone
+
+            Flyway solution:
+              You create SQL files with version numbers:
+                V1__create_tables.sql
+                V2__add_index_to_videos.sql
+                V3__add_thumbnail_column.sql
+
+              On every app startup, Flyway:
+                1. Checks which migrations have already run
+                   (stored in "flyway_schema_history" table)
+                2. Runs any NEW migrations in order
+                3. Records them as applied
+
+              Result:
+                Every developer, every environment, every deployment
+                has the EXACT same database schema.
+                No manual SQL running. No "which script did I run?".
+            -->
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <version>10.4.1</version>
+            <!--
+            flyway-core: the Flyway engine itself (database-agnostic).
+            flyway-database-postgresql: PostgreSQL-specific dialect support.
+            Flyway 10+ split database support into separate modules
+            so the core stays lean and you only include what you need.
+            Version: 10.4.1 must be specified explicitly because
+            Spring Boot 3.2.0's BOM (Bill of Materials) does not include
+            this module — it only manages flyway-core.
+            Both must stay on the same major version (10.x).
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        8. JJWT — JSON Web Token Library
+        For creating and validating JWT tokens.
+        ====================================================== -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>0.12.3</version>
+            <!--
+            JWT (JSON Web Token) is how we authenticate users
+            without sessions.
+
+            Traditional (session-based):
+              Login → server creates session → stores in DB → sends cookie
+              Every request: read cookie → query DB for session → authenticate
+              Problem: DB query on EVERY request. Doesn't scale.
+
+            JWT (token-based):
+              Login → server creates JWT → sends token to client
+              Every request: client sends token → server VALIDATES locally
+              No DB query! JWT contains the user info.
+
+            JWT structure:
+              eyJhbGciOiJIUzI1NiJ9  ← Header (base64)
+              .eyJzdWIiOiJqb2huQGV4YW1wbGUuY29tIn0  ← Payload (base64)
+              .SflKxwRJSMeKKF2QT4fw  ← Signature (HMAC-SHA256)
+
+            jjwt is split into 3 artifacts:
+            -->
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>0.12.3</version>
+            <scope>runtime</scope>
+            <!--
+            jjwt-api: the interfaces (compile time — code against these)
+            jjwt-impl: the implementation (runtime — actually runs)
+            jjwt-jackson: JSON parsing for JWT claims (runtime)
+
+            WHY split this way?
+            Software design principle: "Program to interfaces, not implementations."
+            Your code imports from jjwt-api (interfaces).
+            At runtime, jjwt-impl provides the actual logic.
+            If jjwt releases a faster version, swap jjwt-impl only.
+            Your code (which uses jjwt-api interfaces) doesn't change.
+            -->
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>0.12.3</version>
+            <scope>runtime</scope>
+            <!--
+            jjwt-jackson: tells jjwt to use Jackson (our JSON library)
+            to parse JWT claim values.
+            JWT payload is JSON → needs a JSON parser → use Jackson
+            (already included by spring-boot-starter-web).
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        9. MINIO SDK
+        To talk to MinIO (object storage) from Java.
+        ====================================================== -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.5.7</version>
+            <!--
+            MinIO Java SDK lets us:
+              1. Generate presigned upload URLs (for client uploads)
+              2. Generate presigned download URLs (for playback)
+              3. Upload files programmatically (transcoder uses this)
+              4. Check if buckets/objects exist
+              5. Delete objects
+
+            The SDK is S3-compatible:
+              Same code works with AWS S3 in production.
+              Just change the endpoint URL.
+              No code changes needed to move from MinIO to S3.
+
+            Example usage:
+              MinioClient.builder()
+                .endpoint("http://minio:9000")
+                .credentials("minioadmin", "minioadmin")
+                .build()
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        10. SPRING KAFKA
+        Kafka integration for publishing events.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <!--
+            Spring Kafka provides:
+              ┌─────────────────────────────────────────────────┐
+              │ KafkaTemplate (for video-api — PRODUCER)        │
+              │   kafkaTemplate.send("video-uploaded", event)   │
+              │   Serializes event to JSON, sends to Kafka.     │
+              │                                                 │
+              │ @KafkaListener (for transcoder — CONSUMER)      │
+              │   @KafkaListener(topics = "video-uploaded")     │
+              │   public void handle(VideoUploadedEvent e) {}   │
+              │   Auto-polls Kafka, deserializes JSON, calls    │
+              │   your method. Handles retries, commits, etc.   │
+              │                                                 │
+              │ @EnableKafka (activates Kafka listener support) │
+              │ KafkaAdmin (creates topics automatically)       │
+              └─────────────────────────────────────────────────┘
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        11. SPRINGDOC OPENAPI (Swagger UI)
+        Auto-generates interactive API documentation.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>2.3.0</version>
+            <!--
+            What it does:
+              1. Scans all your @RestController classes at startup
+              2. Generates OpenAPI 3.0 spec (JSON) at /v3/api-docs
+              3. Serves Swagger UI at /swagger-ui.html
+
+            Swagger UI = interactive web page where you can:
+              - See all your endpoints in one place
+              - Click an endpoint to see request/response format
+              - Fill in fields and click "Execute" to test it
+              - No Postman needed for basic testing
+
+            You access it at: http://localhost:8080/swagger-ui.html
+
+            springdoc vs springfox:
+              springfox: old library, no longer maintained, broken in Spring Boot 3
+              springdoc: actively maintained, supports Spring Boot 3
+              ALWAYS use springdoc for Spring Boot 3+
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        12. LOMBOK
+        Removes Java boilerplate code.
+        ====================================================== -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+            <!--
+            optional: true
+            Means: if another project depends on OUR project,
+            they do NOT automatically get Lombok.
+            (Lombok is a build-time tool, not a runtime dependency.)
+
+            What Lombok does:
+            It's an ANNOTATION PROCESSOR — runs at compile time,
+            generates Java code before compilation happens.
+
+            Without Lombok, a simple User class:
+              public class User {
+                private String name;
+                private String email;
+
+                public String getName() { return name; }
+                public void setName(String name) { this.name = name; }
+                public String getEmail() { return email; }
+                public void setEmail(String email) { this.email = email; }
+
+                public User() {}
+                public User(String name, String email) {
+                  this.name = name;
+                  this.email = email;
+                }
+                // toString, equals, hashCode...
+              }
+
+            WITH Lombok:
+              @Data           ← generates all getters + setters + toString + equals
+              @NoArgsConstructor ← generates User() {}
+              @AllArgsConstructor ← generates User(String name, String email) {}
+              public class User {
+                private String name;
+                private String email;
+              }
+
+            That's it. 5 lines instead of 30.
+            Lombok annotations we'll use:
+              @Getter         → getters only
+              @Setter         → setters only
+              @NoArgsConstructor → no-args constructor (required by JPA)
+              @AllArgsConstructor → all-args constructor
+              @Builder        → Builder pattern (User.builder().name("x").build())
+              @Data           → @Getter + @Setter + @ToString + @EqualsAndHashCode
+              @RequiredArgsConstructor → constructor for final fields (for DI)
+              @Slf4j          → creates Logger: log.info("message")
+            -->
+        </dependency>
+
+        <!-- ======================================================
+        TEST DEPENDENCY (not needed for now, included by default)
+        ====================================================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+            <!--
+            scope: test → only used when running tests (mvn test)
+            NOT included in the final JAR.
+            Includes: JUnit 5, Mockito, AssertJ, Spring Test.
+            We'll use this on Day 19 for integration testing.
+            -->
+        </dependency>
+
+    </dependencies>
+
+    <!-- ============================================================
+    BUILD CONFIGURATION
+    How Maven should build this project.
+    ============================================================ -->
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <!--
+                spring-boot-maven-plugin: the most important plugin.
+                Inherited from spring-boot-starter-parent (already configured).
+
+                What it does:
+                  "mvn package" without this:
+                    Creates a thin JAR (your code only, no dependencies).
+                    Running it: java -cp "lib/*" com.video.VideoApiApplication
+                    (Need to specify classpath manually.)
+
+                  "mvn package" WITH this plugin:
+                    Creates a FAT/UBER JAR (your code + ALL dependencies inside).
+                    Running it: java -jar video-api-1.0.0.jar
+                    Everything is inside. Simple.
+
+                  The fat JAR structure:
+                    video-api-1.0.0.jar
+                    ├── BOOT-INF/
+                    │   ├── classes/    ← your compiled code
+                    │   └── lib/        ← all dependency JARs
+                    ├── META-INF/
+                    └── org/springframework/boot/loader/
+                        └── JarLauncher.class  ← Spring's custom class loader
+                -->
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                    <!--
+                    Exclude Lombok from the final JAR.
+                    WHY? Lombok is an annotation PROCESSOR.
+                    It runs at compile time, generates code, then its job is done.
+                    The generated code is already in your compiled classes.
+                    Lombok itself is not needed at runtime → exclude it.
+                    Reduces JAR file size.
+                    -->
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>
