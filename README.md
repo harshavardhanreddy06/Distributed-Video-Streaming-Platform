@@ -98,10 +98,6 @@ Distributed Video/
 
 ### 1. Clone the repository
 
-```bash
-git clone https://github.com/YOUR_USERNAME/distributed-video.git
-cd distributed-video
-```
 
 ### 2. Start all infrastructure
 
@@ -303,9 +299,6 @@ All configuration is in `application.yml` with environment variable overrides:
 
 ---
 
-## 📝 License
-
-MIT License — feel free to use for learning and personal projects.
 
 ---
 
